@@ -33,7 +33,7 @@ let lastSync = 0;
 
 const ctx = {
   tab: 'home',
-  ui: { todoView: 'now', month: null, query: '' },
+  ui: { todoView: 'now', month: null, query: '', openGroups: [], openTodo: null },
   snapshot: null,
   outbox: [],
   draft: EMPTY_DRAFT,

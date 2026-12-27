@@ -107,6 +107,45 @@ textarea::placeholder, input::placeholder { color: var(--ink-2); opacity: 1; }
 .months button[aria-pressed=true] { background: var(--ink); border-color: var(--ink); color: var(--paper); }
 .months button[aria-pressed=true] small { color: inherit; }
 
+.gantt { --cell: calc(100% / var(--count)); position: relative; margin-top: .5rem; }
+.gantt-months { position: sticky; top: 0; z-index: 3; display: grid; grid-template-columns: repeat(var(--months), minmax(0, 1fr)); padding-top: env(safe-area-inset-top); background: var(--paper); border-bottom: 2px solid var(--ink); }
+.gantt-months button { min-height: 2.75rem; font: 600 .9375rem/1.15 var(--round); font-variant-numeric: tabular-nums; }
+.gantt-months small { display: block; height: 1.15em; font: 400 .6875rem/1.15 system-ui, sans-serif; color: var(--ink-2); white-space: nowrap; }
+.gantt-months .is-opening, .gantt-months .is-opening small { color: var(--mark); font-weight: 700; }
+.gantt-body { position: relative; isolation: isolate; background: repeating-linear-gradient(to right, color-mix(in srgb, var(--rule) 55%, transparent) 0 1px, transparent 1px calc(var(--cell) * 3)); }
+.gantt-col { position: absolute; z-index: -1; top: 0; bottom: 0; left: calc(var(--cell) * var(--start)); width: calc(var(--cell) * var(--span)); }
+.gantt-col.is-now { background: color-mix(in srgb, var(--plan) 24%, transparent); }
+.gantt-col.is-opening { background: color-mix(in srgb, var(--mark) 16%, transparent); }
+.gantt-group, .gantt-row { display: block; width: 100%; text-align: left; padding: .5rem 0 .6rem; border-bottom: 1px solid var(--rule); }
+.gantt-group { min-height: 3.5rem; }
+.gantt-group[aria-expanded=true] { background: var(--sheet); border-bottom-color: var(--ink-2); }
+.gantt-label { display: flex; justify-content: space-between; align-items: baseline; gap: .75rem; padding: 0 .25rem; }
+.gantt-label > span { min-width: 0; overflow-wrap: anywhere; }
+.gantt-label small { flex: none; font-size: .8125rem; color: var(--ink-2); font-variant-numeric: tabular-nums; }
+.gantt-group .gantt-label > span { font-weight: 700; }
+.gantt-group .gantt-label > span::before { content: "＋"; display: inline-block; width: 1.25em; color: var(--ink-2); }
+.gantt-group[aria-expanded=true] .gantt-label > span::before { content: "−"; }
+.gantt-row .gantt-label { font-size: .9375rem; line-height: 1.35; }
+.gantt-row[aria-expanded=false] .gantt-label > span { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+.gantt-row.is-done .gantt-label span { color: var(--ink-2); text-decoration: line-through; }
+.gantt-label small.alert { color: var(--alert); font-weight: 600; }
+.gantt-track { position: relative; display: block; height: .625rem; margin-top: .35rem; }
+.gantt-track i { position: absolute; top: 0; bottom: 0; left: calc(var(--cell) * var(--start) + 1px); width: calc(var(--cell) * var(--span) - 2px); border-radius: 1rem; background: var(--plan); }
+.gantt-track .is-must { background: var(--done); }
+.gantt-track .is-late { background: var(--alert); }
+.gantt-track .is-done { background: var(--ink-2); opacity: .45; }
+.gantt-track .is-group { background: var(--ink); }
+.gantt-open { background: var(--sheet); padding: 0 .5rem; }
+.gantt-tools { display: flex; justify-content: space-between; align-items: center; gap: 1rem; font-size: .8125rem; color: var(--ink-2); }
+.legend { display: flex; flex-wrap: wrap; gap: .1rem .8rem; }
+.legend span { display: inline-flex; align-items: center; gap: .3rem; }
+.legend i { width: .9rem; height: .5rem; border-radius: 1rem; background: var(--plan); }
+.legend .is-must { background: var(--done); }
+.legend .is-now { width: .6rem; height: 1rem; border-radius: 0; background: color-mix(in srgb, var(--plan) 24%, transparent); }
+.legend .is-late { background: var(--alert); }
+.gantt-tools .link { flex: none; }
+.gantt-undated { margin-top: 1.5rem; }
+
 .memos li { border-bottom: 1px solid var(--rule); padding: .8rem 0 .8rem .85rem; position: relative; }
 .memos li::before { content: ""; position: absolute; left: 0; top: 1rem; bottom: 1rem; width: .25rem; border-radius: 1rem; background: var(--rule); }
 .memos .is-waiting::before { background: var(--mark-fill); }
