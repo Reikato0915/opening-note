@@ -16,6 +16,7 @@ const VIEWS = { home: homeView, todo: todoView, memo: memoView, estimates: estim
 const EMPTY_DRAFT = { text: '', tag: '' };
 const RESYNC_MS = 60_000;
 const SEND_DELAY_MS = 1_500;
+const WAIT_MAC_MS = 10_000;
 
 const app = document.getElementById('app');
 const tabs = document.getElementById('tabs');
@@ -25,6 +26,7 @@ let connection = null;
 let meta = { etag: '', sentKey: '' };
 let syncing = null;
 let sendTimer = 0;
+let waitTimer = 0;
 let lastSync = 0;
 
 const ctx = {
@@ -33,6 +35,7 @@ const ctx = {
   snapshot: null,
   outbox: [],
   draft: EMPTY_DRAFT,
+  setup: { text: '', busy: false, error: '' },
   error: '',
   state: 'idle',
 
@@ -77,20 +80,24 @@ const ctx = {
     sendTimer = setTimeout(() => void ctx.sync(), SEND_DELAY_MS);
   },
 
-  async connect(text) {
-    const code = parseCode(text);
-    const nextKey = await importKey(code.key);
-    await vault.saveKey(nextKey);
-    key = nextKey;
-    connection = { repo: code.repo, token: code.token };
-    meta = { etag: '', sentKey: '' };
-    // 鍵が替わっても、書いたメモはそのまま新しい鍵で残し直す
-    await Promise.all([vault.put(key, 'connection', connection), vault.put(key, 'outbox', ctx.outbox), vault.put(key, 'draft', ctx.draft), vault.put(key, 'meta', meta)]);
-    void navigator.storage?.persist?.();
-    await ctx.sync();
-    if (ctx.snapshot) ctx.go('home');
-    else throw new Error(ctx.error || 'つながりました。Macの開業支援アプリで一度「保存」を押してから、もう一度お試しください');
+  /** 結果は ctx.setup に残す。同期のたびに画面を描き直すので、部品に直接書くと消える */
+  async connect() {
+    document.activeElement?.blur();
+    setSetup({ busy: true, error: '' });
+    try {
+      await saveConnection(parseCode(ctx.setup.text));
+      // コードにはトークンが入っている。読み終えたら画面に残さない
+      ctx.setup = { ...ctx.setup, text: '' };
+      await ctx.sync();
+      if (ctx.error) throw new Error(ctx.error);
+      if (ctx.state === 'offline') throw new Error('圏外です。つながる場所で開き直すと、自動で続きを行います');
+      setSetup({ busy: false });
+      if (ctx.snapshot) ctx.go('home');
+    } catch (e) {
+      setSetup({ busy: false, error: e.message });
+    }
   },
+  isConnected: () => connection !== null,
 
   sync() {
     if (!connection) return Promise.resolve();
@@ -110,6 +117,22 @@ const ctx = {
     return ctx.state === 'offline' ? `圏外です。${age}${waiting}` : `${age}${waiting}`;
   },
 };
+
+function setSetup(changes) {
+  ctx.setup = { ...ctx.setup, ...changes };
+  render();
+}
+
+async function saveConnection(code) {
+  const nextKey = await importKey(code.key);
+  await vault.saveKey(nextKey);
+  key = nextKey;
+  connection = { repo: code.repo, token: code.token };
+  meta = { etag: '', sentKey: '' };
+  // 鍵が替わっても、書いたメモはそのまま新しい鍵で残し直す
+  await Promise.all([vault.put(key, 'connection', connection), vault.put(key, 'outbox', ctx.outbox), vault.put(key, 'draft', ctx.draft), vault.put(key, 'meta', meta)]);
+  void navigator.storage?.persist?.();
+}
 
 async function setOutbox(next) {
   ctx.outbox = next;
@@ -137,8 +160,12 @@ async function runSync() {
   } catch (e) {
     ctx.state = e instanceof OfflineError ? 'offline' : 'error';
     ctx.error = ctx.state === 'offline' ? '' : e.message;
+    if (!ctx.snapshot && !isTyping()) render();
   }
   renderStatus();
+  // 初回は、Macから届くまで見に行き続ける
+  clearTimeout(waitTimer);
+  if (!ctx.snapshot && ctx.state !== 'error' && document.visibilityState === 'visible') waitTimer = setTimeout(() => void ctx.sync(), WAIT_MAC_MS);
 }
 
 const isTyping = () => document.activeElement?.matches('textarea, input[type=search]') ?? false;
@@ -187,7 +214,7 @@ tabs.addEventListener('click', (e) => {
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState !== 'visible') return;
   if (!isTyping()) render();
-  if (Date.now() - lastSync > RESYNC_MS || ctx.outbox.length > 0) void ctx.sync();
+  if (Date.now() - lastSync > RESYNC_MS || ctx.outbox.length > 0 || !ctx.snapshot) void ctx.sync();
 });
 addEventListener('online', () => void ctx.sync());
 

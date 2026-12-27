@@ -1,6 +1,6 @@
 // 画面の部品を端末に残し、圏外でも一瞬で開けるようにする。
 // 部品を変えたら CACHE の番号を上げる。GitHub のデータはここでは扱わない。
-const CACHE = 'opening-note-v1';
+const CACHE = 'opening-note-v2';
 const ASSETS = [
   './', './index.html', './styles.css', './manifest.webmanifest',
   './src/app.js', './src/sealed.js', './src/vault.js', './src/github.js', './src/outbox.js', './src/sync.js', './src/derive.js',
