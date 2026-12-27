@@ -1,4 +1,5 @@
 import { agoLabel } from './derive.js';
+import { addEstimateEntry, adoptEntry, excludeEntry, overlayEstimates, pendingEstimateCount, quoteEntry, readQuoteForm, requestEntry, withdraw } from './estimates.js';
 import { createFiles, OfflineError } from './github.js';
 import { addEntry, dropAcked, memoEntry, overlayTodos, todoEntry } from './outbox.js';
 import { importKey, parseCode } from './sealed.js';
@@ -14,6 +15,7 @@ import * as vault from './vault.js';
 
 const VIEWS = { home: homeView, todo: todoView, memo: memoView, estimates: estimatesView, money: moneyView, settings: settingsView, setup: setupView };
 const EMPTY_DRAFT = { text: '', tag: '' };
+const EMPTY_FORM = { error: '', vendor: '', model: '', amount: '', taxIncluded: true, monthly: '', note: '', adopt: false };
 const RESYNC_MS = 60_000;
 const SEND_DELAY_MS = 1_500;
 const WAIT_MAC_MS = 10_000;
@@ -35,11 +37,18 @@ const ctx = {
   snapshot: null,
   outbox: [],
   draft: EMPTY_DRAFT,
+  /** 見積・品目の入力中の内容。null なら一覧を見せる */
+  form: null,
+  openItems: new Set(),
   setup: { text: '', busy: false, error: '' },
   error: '',
   state: 'idle',
 
   view: () => ctx.snapshot.view,
+  estimates: () => overlayEstimates(ctx.snapshot.view, ctx.outbox),
+  pendingEstimates: () => pendingEstimateCount(ctx.outbox),
+  /** Macが新しい形の内容を送ってくるまでは、見るだけにする */
+  canEdit: () => Boolean(ctx.snapshot.view.categories),
   todos: () => overlayTodos(ctx.snapshot.view.todos, ctx.outbox),
 
   go(tab) {
@@ -72,12 +81,38 @@ const ctx = {
     render();
     app.querySelector('textarea')?.focus();
   },
-  async checkTodo(id, done) {
-    await setOutbox(addEntry(ctx.outbox, todoEntry(id, done)));
+  checkTodo: (id, done) => record(addEntry(ctx.outbox, todoEntry(id, done))),
+
+  adopt: (category, item, quoteId) => record(addEstimateEntry(ctx.outbox, adoptEntry(item, category, quoteId))),
+  exclude: (category, item, excluded) => record(addEstimateEntry(ctx.outbox, excludeEntry(item, category, excluded))),
+  withdrawEntry: (target) => record(withdraw(ctx.outbox, target)),
+
+  openQuoteForm: (category, item) => openForm({ kind: 'quote', category, requestId: item.id, title: item.title }),
+  openRequestForm: () => openForm({ kind: 'request', category: 'clinical', title: '' }),
+  patchForm(changes) {
+    ctx.form = { ...ctx.form, ...changes };
+    void vault.put(key, 'form', ctx.form);
+  },
+  closeForm() {
+    ctx.form = null;
+    void vault.put(key, 'form', null);
     render();
-    // 続けて付けることが多いので、少し待ってまとめて送る
-    clearTimeout(sendTimer);
-    sendTimer = setTimeout(() => void ctx.sync(), SEND_DELAY_MS);
+    scrollTo(0, formScroll);
+  },
+  async saveForm() {
+    const { form } = ctx;
+    const { error, entries } = form.kind === 'quote' ? quoteFormEntries(form) : requestFormEntries(form);
+    if (error) {
+      ctx.patchForm({ error });
+      render();
+      scrollTo(0, 0);
+      return;
+    }
+    // 先に閉じる。続けて2回押しても、二重に追加しない
+    ctx.closeForm();
+    ctx.openItems.add(entries[0].requestId);
+    await record(entries.reduce(addEstimateEntry, ctx.outbox));
+    toast('追加しました');
   },
 
   /** 結果は ctx.setup に残す。同期のたびに画面を描き直すので、部品に直接書くと消える */
@@ -118,6 +153,34 @@ const ctx = {
   },
 };
 
+let formScroll = 0;
+function openForm(values) {
+  formScroll = scrollY;
+  ctx.patchForm({ ...EMPTY_FORM, ...values });
+  render();
+  scrollTo(0, 0);
+}
+
+function quoteFormEntries(form) {
+  const { error, value } = readQuoteForm(form);
+  if (error) return { error };
+  const item = { id: form.requestId, title: form.title };
+  const quote = quoteEntry(item, form.category, value);
+  return { entries: form.adopt ? [quote, adoptEntry(item, form.category, quote.quoteId)] : [quote] };
+}
+
+function requestFormEntries(form) {
+  return form.title.trim() === '' ? { error: '品目名を入れてください' } : { entries: [requestEntry(form)] };
+}
+
+/** 端末に残してから描き直す。続けて操作することが多いので、送るのは少し待ってまとめて行う */
+async function record(outbox) {
+  await setOutbox(outbox);
+  render();
+  clearTimeout(sendTimer);
+  sendTimer = setTimeout(() => void ctx.sync(), SEND_DELAY_MS);
+}
+
 function setSetup(changes) {
   ctx.setup = { ...ctx.setup, ...changes };
   render();
@@ -130,7 +193,7 @@ async function saveConnection(code) {
   connection = { repo: code.repo, token: code.token };
   meta = { etag: '', sentKey: '' };
   // 鍵が替わっても、書いたメモはそのまま新しい鍵で残し直す
-  await Promise.all([vault.put(key, 'connection', connection), vault.put(key, 'outbox', ctx.outbox), vault.put(key, 'draft', ctx.draft), vault.put(key, 'meta', meta)]);
+  await Promise.all([vault.put(key, 'connection', connection), vault.put(key, 'outbox', ctx.outbox), vault.put(key, 'draft', ctx.draft), vault.put(key, 'form', ctx.form), vault.put(key, 'meta', meta)]);
   void navigator.storage?.persist?.();
 }
 
@@ -168,7 +231,7 @@ async function runSync() {
   if (!ctx.snapshot && ctx.state !== 'error' && document.visibilityState === 'visible') waitTimer = setTimeout(() => void ctx.sync(), WAIT_MAC_MS);
 }
 
-const isTyping = () => document.activeElement?.matches('textarea, input[type=search]') ?? false;
+const isTyping = () => document.activeElement?.matches('textarea, select, input:not([type=checkbox])') ?? false;
 
 function render() {
   const tab = ctx.snapshot || ctx.tab === 'setup' ? ctx.tab : 'setup';
@@ -221,8 +284,8 @@ addEventListener('online', () => void ctx.sync());
 async function start() {
   key = (await vault.loadKey()) ?? null;
   if (key) {
-    [connection, ctx.snapshot, ctx.outbox, ctx.draft, meta] = await Promise.all([
-      vault.get(key, 'connection', null), vault.get(key, 'snapshot', null), vault.get(key, 'outbox', []), vault.get(key, 'draft', EMPTY_DRAFT), vault.get(key, 'meta', meta),
+    [connection, ctx.snapshot, ctx.outbox, ctx.draft, ctx.form, meta] = await Promise.all([
+      vault.get(key, 'connection', null), vault.get(key, 'snapshot', null), vault.get(key, 'outbox', []), vault.get(key, 'draft', EMPTY_DRAFT), vault.get(key, 'form', null), vault.get(key, 'meta', meta),
     ]);
     // 内容が消えて印だけ残っていると「変わっていない」と返され、いつまでも表示できない
     if (!ctx.snapshot) meta = { ...meta, etag: '' };

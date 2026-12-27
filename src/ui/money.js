@@ -25,6 +25,9 @@ function cashChart({ cash, minCash, minCashMonth }) {
 
 const line = (label, value, note) => h('div', { class: 'line' }, h('dt', null, label, note && h('small', null, note)), h('dd', null, value));
 
+/** 収支の計算はMacで行うので、iPhoneで変えた見積はすぐには入らない */
+export const pendingNote = (ctx) => h('p', { class: 'hint pending' }, `見積の変更${ctx.pendingEstimates()}件は、Macで反映するまで入っていません。`);
+
 export function moneyView(ctx) {
   const { money, property } = ctx.view();
   const gap = money.funding - money.total;
@@ -32,6 +35,7 @@ export function moneyView(ctx) {
   return [
     h('header', { class: 'head' }, h('h1', null, 'お金'), h('p', null, '実際の費用での試算。直すのはMacで')),
     h('section', { class: 'total' }, h('span', null, '開業までの総額', amount(man(money.total))), h('span', { class: gap < 0 ? 'alert' : '' }, gap >= 0 ? '調達との差（余裕）' : '調達の不足', amount(man(Math.abs(gap))))),
+    ctx.pendingEstimates() > 0 && pendingNote(ctx),
     cashChart(money),
     h('dl', { class: 'lines' },
       line('調達', man(money.funding)),

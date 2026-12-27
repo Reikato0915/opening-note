@@ -1,6 +1,7 @@
 import { daysUntil, isLate, isNow, man, periodLabel, periodOf, sortTodos } from '../derive.js';
 import { amount, h } from './dom.js';
 import { composer } from './memo.js';
+import { pendingNote } from './money.js';
 import { todoRow } from './todo.js';
 
 const figure = (label, value, note, alert, onclick) =>
@@ -27,6 +28,7 @@ export function homeView(ctx) {
       h('div', { class: 'progress', role: 'img', 'aria-label': `工程の${percent}%が済み` }, bar),
       h('p', { class: 'progress-label' }, `工程の${percent}%が済み`)),
     composer(ctx, 2),
+    ctx.pendingEstimates() > 0 && pendingNote(ctx),
     h('section', { class: 'figures', 'aria-label': 'お金の要点' },
       figure('開業までの総額', man(money.total), gap >= 0 ? `調達に対し余裕 ${man(gap)}` : `調達に対し不足 ${man(-gap)}`, gap < 0, () => ctx.go('money')),
       figure('最低の現預金', man(money.minCash), `開業${money.minCashMonth}か月目`, money.minCash < 0, () => ctx.go('money')),
