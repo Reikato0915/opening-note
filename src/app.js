@@ -1,9 +1,10 @@
 import { agoLabel } from './derive.js';
+import { bundleEntries, overlayBundles } from './bundles.js';
 import { addEstimateEntry, adoptEntry, excludeEntry, overlayEstimates, pendingEstimateCount, quoteEntry, readQuoteForm, requestEntry, withdraw } from './estimates.js';
 import { createFiles, OfflineError } from './github.js';
 import { addEntry, dropAcked, memoEntry, overlayTodos, todoEntry } from './outbox.js';
 import { importKey, parseCode } from './sealed.js';
-import { syncOnce } from './sync.js';
+import { newDevice, syncOnce } from './sync.js';
 import { h } from './ui/dom.js';
 import { estimatesView } from './ui/estimates.js';
 import { homeView } from './ui/home.js';
@@ -26,6 +27,8 @@ const tabs = document.getElementById('tabs');
 let key = null;
 let connection = null;
 let meta = { etag: '', sentKey: '' };
+/** 端末ごとの番号。iPhoneとiPadで別のファイルに書くために使う */
+let device = null;
 let syncing = null;
 let sendTimer = 0;
 let waitTimer = 0;
@@ -45,7 +48,7 @@ const ctx = {
   state: 'idle',
 
   view: () => ctx.snapshot.view,
-  estimates: () => overlayEstimates(ctx.snapshot.view, ctx.outbox),
+  estimates: () => overlayBundles(overlayEstimates(ctx.snapshot.view, ctx.outbox), ctx.snapshot.view.bundles),
   pendingEstimates: () => pendingEstimateCount(ctx.outbox),
   /** Macが新しい形の内容を送ってくるまでは、見るだけにする */
   canEdit: () => Boolean(ctx.snapshot.view.categories),
@@ -84,6 +87,7 @@ const ctx = {
   checkTodo: (id, done) => record(addEntry(ctx.outbox, todoEntry(id, done))),
 
   adopt: (category, item, quoteId) => record(addEstimateEntry(ctx.outbox, adoptEntry(item, category, quoteId))),
+  adoptBundle: (bundle) => record(bundleEntries(ctx.estimates(), bundle).reduce(addEstimateEntry, ctx.outbox)),
   exclude: (category, item, excluded) => record(addEstimateEntry(ctx.outbox, excludeEntry(item, category, excluded))),
   withdrawEntry: (target) => record(withdraw(ctx.outbox, target)),
 
@@ -192,9 +196,15 @@ async function saveConnection(code) {
   key = nextKey;
   connection = { repo: code.repo, token: code.token };
   meta = { etag: '', sentKey: '' };
+  await setDevice(device ?? { id: newDevice(), hasOldFile: false });
   // 鍵が替わっても、書いたメモはそのまま新しい鍵で残し直す
   await Promise.all([vault.put(key, 'connection', connection), vault.put(key, 'outbox', ctx.outbox), vault.put(key, 'draft', ctx.draft), vault.put(key, 'form', ctx.form), vault.put(key, 'meta', meta)]);
   void navigator.storage?.persist?.();
+}
+
+async function setDevice(next) {
+  device = next;
+  await vault.put(key, 'device', next);
 }
 
 async function setOutbox(next) {
@@ -207,12 +217,13 @@ async function runSync() {
   renderStatus();
   try {
     const files = createFiles(connection);
-    const result = await syncOnce({ files, key, etag: meta.etag, sentKey: meta.sentKey, getOutbox: () => ctx.outbox });
+    const result = await syncOnce({ files, key, device: device.id, hasOldFile: device.hasOldFile, etag: meta.etag, sentKey: meta.sentKey, getOutbox: () => ctx.outbox });
     if (result.acked.length > 0) await setOutbox(dropAcked(ctx.outbox, result.acked));
     if (result.snapshot) {
       ctx.snapshot = result.snapshot;
       await vault.put(key, 'snapshot', result.snapshot);
     }
+    if (device.hasOldFile) await setDevice({ id: device.id, hasOldFile: false });
     meta = { etag: result.etag ?? meta.etag, sentKey: result.sentKey ?? meta.sentKey };
     await vault.put(key, 'meta', meta);
     ctx.state = 'ok';
@@ -284,9 +295,11 @@ addEventListener('online', () => void ctx.sync());
 async function start() {
   key = (await vault.loadKey()) ?? null;
   if (key) {
-    [connection, ctx.snapshot, ctx.outbox, ctx.draft, ctx.form, meta] = await Promise.all([
-      vault.get(key, 'connection', null), vault.get(key, 'snapshot', null), vault.get(key, 'outbox', []), vault.get(key, 'draft', EMPTY_DRAFT), vault.get(key, 'form', null), vault.get(key, 'meta', meta),
+    [connection, ctx.snapshot, ctx.outbox, ctx.draft, ctx.form, meta, device] = await Promise.all([
+      vault.get(key, 'connection', null), vault.get(key, 'snapshot', null), vault.get(key, 'outbox', []), vault.get(key, 'draft', EMPTY_DRAFT), vault.get(key, 'form', null), vault.get(key, 'meta', meta), vault.get(key, 'device', null),
     ]);
+    // 端末を分ける前の版から使っているときは、前のファイルを片付ける
+    if (connection && !device) await setDevice({ id: newDevice(), hasOldFile: true });
     // 内容が消えて印だけ残っていると「変わっていない」と返され、いつまでも表示できない
     if (!ctx.snapshot) meta = { ...meta, etag: '' };
   }

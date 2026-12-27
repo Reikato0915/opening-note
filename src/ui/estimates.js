@@ -1,4 +1,5 @@
 import { man } from '../derive.js';
+import { bundlesView } from './bundles.js';
 import { amount, h } from './dom.js';
 import { formView } from './estimate-form.js';
 
@@ -28,7 +29,8 @@ function showsFinal(item) {
 
 function itemBody(ctx, group, item) {
   return [
-    showsFinal(item) && h('p', { class: 'hint' }, `契約額 ${yen(item.final)}で計上しています。別の見積を採用すると、その見積の金額に変わります。`),
+    item.single !== undefined && h('p', { class: 'hint' }, `セット価格を割り振った額です（単品では${item.single === 0 ? '不明' : yen(item.single)}）。別の見積を採用すると、セットは外れます。`),
+    item.single === undefined && showsFinal(item) && h('p', { class: 'hint' }, `契約額 ${yen(item.final)}で計上しています。別の見積を採用すると、その見積の金額に変わります。`),
     item.linked === false && !item.excluded && h('p', { class: 'hint' }, '採用しても、開業までの総額には入りません。入れるには、Macの「編集する」で計上先を選びます。'),
     item.quotes.length === 0 ? h('p', { class: 'hint' }, '見積はまだありません。') : h('ul', { class: 'quotes' }, item.quotes.map((q) => quoteRow(ctx, group, item, q))),
     ctx.canEdit() && h('div', { class: 'item-foot' },
@@ -69,6 +71,7 @@ export function estimatesView(ctx) {
     h('header', { class: 'head has-action' }, h('div', null, h('h1', null, '見積・機器'), h('p', null, '税込。押すと各社の見積が出ます')),
       ctx.canEdit() && h('button', { type: 'button', class: 'quiet', onclick: () => ctx.openRequestForm() }, '品目を追加')),
     h('section', { class: 'total' }, h('span', null, '初期費用', amount(man(sum(all, 'amount')))), h('span', null, '保守・利用料', amount(`${small(sum(all, 'monthly'))}/月`))),
+    bundlesView(groups, ctx),
     input,
     list,
   ];

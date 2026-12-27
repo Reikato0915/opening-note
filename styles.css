@@ -187,6 +187,12 @@ textarea::placeholder, input::placeholder { color: var(--ink-2); opacity: 1; }
 .quotes b { flex: none; font-weight: 600; font-variant-numeric: tabular-nums; }
 .quotes .is-adopted b, .quotes .is-adopted small { color: var(--done); }
 
+.bundles { margin-bottom: 1rem; border-top: 1px solid var(--rule); }
+.bundles .quotes b { text-align: right; }
+.quotes b .is-more { color: var(--alert); }
+.quotes b .is-less { color: var(--done); }
+.adopt:disabled { cursor: default; }
+
 .chart { background: var(--sheet); border: 1px solid var(--rule); border-radius: 1rem; padding: .85rem 1rem; margin-bottom: 1rem; }
 .chart figcaption { font-size: .875rem; font-weight: 600; margin-bottom: .5rem; }
 .chart svg { display: block; width: 100%; height: auto; }

@@ -4,7 +4,7 @@ import { daysUntil, inMonth, monthsOf, periodOf, rangeLabel, sortTodos } from '.
 import { createFiles, OfflineError } from '../src/github.js';
 import { addEntry, allMemos, dropAcked, memoEntry, overlayTodos, todoEntry } from '../src/outbox.js';
 import { importKey, parseCode, seal, unseal } from '../src/sealed.js';
-import { syncOnce } from '../src/sync.js';
+import { newDevice, syncOnce } from '../src/sync.js';
 
 const KEY = Buffer.alloc(32, 7).toString('base64url');
 const code = (v) => `KAIGYO1.${Buffer.from(JSON.stringify(v)).toString('base64url')}`;
@@ -65,13 +65,24 @@ test('通信中に書いたメモも送り、同じ内容は送り直さない',
   const fake = fakeFiles({ 'snapshot.json': await seal(key, { view: {}, acked: [outbox[0].id], memos: [] }) });
   const read = fake.read;
   fake.read = async (...a) => { const r = await read(...a); outbox = [...outbox, memoEntry('通信中の2件目', 'todo')]; return r; };
-  const first = await syncOnce({ files: fake, key, etag: '', sentKey: '', getOutbox: () => outbox });
-  assert.deepEqual((await unseal(key, fake.files['phone.json'])).entries.map((e) => e.text), ['通信中の2件目']);
+  const first = await syncOnce({ files: fake, key, device: 'aaaa1111', etag: '', sentKey: '', getOutbox: () => outbox });
+  assert.deepEqual((await unseal(key, fake.files['phone-aaaa1111.json'])).entries.map((e) => e.text), ['通信中の2件目']);
   fake.read = read;
   const rest = dropAcked(outbox, first.acked);
-  const second = await syncOnce({ files: fake, key, etag: first.etag, sentKey: first.sentKey, getOutbox: () => rest });
+  const second = await syncOnce({ files: fake, key, device: 'aaaa1111', etag: first.etag, sentKey: first.sentKey, getOutbox: () => rest });
   assert.equal(fake.writes.length, 1);
   assert.equal(second.snapshot, undefined);
+});
+
+test('端末を分ける前の版から替わったら、自分の分を送ってから前のファイルを空にする', async () => {
+  const key = await importKey(KEY);
+  const memo = memoEntry('残っているメモ', '');
+  const fake = fakeFiles({ 'phone.json': await seal(key, { entries: [memo] }) });
+  await syncOnce({ files: fake, key, device: 'aaaa1111', hasOldFile: true, etag: '', sentKey: memo.id, getOutbox: () => [memo] });
+  assert.equal((await unseal(key, fake.files['phone-aaaa1111.json'])).entries.length, 1);
+  assert.deepEqual((await unseal(key, fake.files['phone.json'])).entries, []);
+  assert.deepEqual(fake.writes.slice(-2).map((w) => (Array.isArray(w) ? w[0] : w)), ['phone-aaaa1111.json', 'phone.json']);
+  assert.match(newDevice(), /^[a-z0-9]{8}$/);
 });
 
 test('圏外はエラーと区別する', async () => {

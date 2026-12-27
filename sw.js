@@ -1,10 +1,10 @@
 // 画面の部品を端末に残し、圏外でも一瞬で開けるようにする。
 // 部品を変えたら CACHE の番号を上げる。GitHub のデータはここでは扱わない。
-const CACHE = 'opening-note-v4';
+const CACHE = 'opening-note-v5';
 const ASSETS = [
   './', './index.html', './styles.css', './manifest.webmanifest',
-  './src/app.js', './src/sealed.js', './src/vault.js', './src/github.js', './src/outbox.js', './src/sync.js', './src/derive.js', './src/estimates.js', './src/gantt.js',
-  './src/ui/dom.js', './src/ui/home.js', './src/ui/todo.js', './src/ui/gantt.js', './src/ui/memo.js', './src/ui/estimates.js', './src/ui/estimate-form.js', './src/ui/money.js', './src/ui/setup.js',
+  './src/app.js', './src/sealed.js', './src/vault.js', './src/github.js', './src/outbox.js', './src/sync.js', './src/derive.js', './src/estimates.js', './src/gantt.js', './src/bundles.js',
+  './src/ui/dom.js', './src/ui/home.js', './src/ui/todo.js', './src/ui/gantt.js', './src/ui/memo.js', './src/ui/estimates.js', './src/ui/estimate-form.js', './src/ui/bundles.js', './src/ui/money.js', './src/ui/setup.js',
   './icons/icon-180.png', './icons/icon-192.png', './icons/icon-512.png',
 ];
 
