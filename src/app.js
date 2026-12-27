@@ -1,0 +1,213 @@
+import { agoLabel } from './derive.js';
+import { createFiles, OfflineError } from './github.js';
+import { addEntry, dropAcked, memoEntry, overlayTodos, todoEntry } from './outbox.js';
+import { importKey, parseCode } from './sealed.js';
+import { syncOnce } from './sync.js';
+import { h } from './ui/dom.js';
+import { estimatesView } from './ui/estimates.js';
+import { homeView } from './ui/home.js';
+import { memoView } from './ui/memo.js';
+import { moneyView } from './ui/money.js';
+import { settingsView, setupView } from './ui/setup.js';
+import { todoView } from './ui/todo.js';
+import * as vault from './vault.js';
+
+const VIEWS = { home: homeView, todo: todoView, memo: memoView, estimates: estimatesView, money: moneyView, settings: settingsView, setup: setupView };
+const EMPTY_DRAFT = { text: '', tag: '' };
+const RESYNC_MS = 60_000;
+const SEND_DELAY_MS = 1_500;
+
+const app = document.getElementById('app');
+const tabs = document.getElementById('tabs');
+
+let key = null;
+let connection = null;
+let meta = { etag: '', sentKey: '' };
+let syncing = null;
+let sendTimer = 0;
+let lastSync = 0;
+
+const ctx = {
+  tab: 'home',
+  ui: { todoView: 'now', month: null, query: '' },
+  snapshot: null,
+  outbox: [],
+  draft: EMPTY_DRAFT,
+  error: '',
+  state: 'idle',
+
+  view: () => ctx.snapshot.view,
+  todos: () => overlayTodos(ctx.snapshot.view.todos, ctx.outbox),
+
+  go(tab) {
+    ctx.tab = tab;
+    render();
+    scrollTo(0, 0);
+  },
+  setUi(changes) {
+    ctx.ui = { ...ctx.ui, ...changes };
+    render();
+  },
+
+  setDraft(changes) {
+    ctx.draft = { ...ctx.draft, ...changes };
+    void vault.put(key, 'draft', ctx.draft);
+  },
+  async addMemo() {
+    if (ctx.draft.text.trim() === '') return;
+    await setOutbox(addEntry(ctx.outbox, memoEntry(ctx.draft.text, ctx.draft.tag)));
+    ctx.setDraft(EMPTY_DRAFT);
+    document.activeElement?.blur();
+    render();
+    toast('メモを残しました');
+    void ctx.sync();
+  },
+  async editMemo(memo) {
+    if (ctx.draft.text.trim() !== '') return toast('書きかけのメモを残してから直してください');
+    await setOutbox(ctx.outbox.filter((e) => e.id !== memo.id));
+    ctx.setDraft({ text: memo.text, tag: memo.tag });
+    render();
+    app.querySelector('textarea')?.focus();
+  },
+  async checkTodo(id, done) {
+    await setOutbox(addEntry(ctx.outbox, todoEntry(id, done)));
+    render();
+    // 続けて付けることが多いので、少し待ってまとめて送る
+    clearTimeout(sendTimer);
+    sendTimer = setTimeout(() => void ctx.sync(), SEND_DELAY_MS);
+  },
+
+  async connect(text) {
+    const code = parseCode(text);
+    const nextKey = await importKey(code.key);
+    await vault.saveKey(nextKey);
+    key = nextKey;
+    connection = { repo: code.repo, token: code.token };
+    meta = { etag: '', sentKey: '' };
+    // 鍵が替わっても、書いたメモはそのまま新しい鍵で残し直す
+    await Promise.all([vault.put(key, 'connection', connection), vault.put(key, 'outbox', ctx.outbox), vault.put(key, 'draft', ctx.draft), vault.put(key, 'meta', meta)]);
+    void navigator.storage?.persist?.();
+    await ctx.sync();
+    if (ctx.snapshot) ctx.go('home');
+    else throw new Error(ctx.error || 'つながりました。Macの開業支援アプリで一度「保存」を押してから、もう一度お試しください');
+  },
+
+  sync() {
+    if (!connection) return Promise.resolve();
+    // 同期中に書いたものは、終わってからもう一度送る
+    syncing ??= runSync().finally(() => {
+      syncing = null;
+      const waiting = ctx.outbox.map((e) => e.id).join(',');
+      if (ctx.state === 'ok' && waiting !== meta.sentKey) void ctx.sync();
+    });
+    return syncing;
+  },
+
+  statusText() {
+    if (ctx.state === 'syncing') return '同期中';
+    const age = ctx.snapshot?.sentAt ? `Macの内容は${agoLabel(ctx.snapshot.sentAt, Date.now())}のもの` : 'Macの内容はまだ届いていません';
+    const waiting = ctx.outbox.length > 0 ? `・Macの受け取り待ち ${ctx.outbox.length}件` : '';
+    return ctx.state === 'offline' ? `圏外です。${age}${waiting}` : `${age}${waiting}`;
+  },
+};
+
+async function setOutbox(next) {
+  ctx.outbox = next;
+  await vault.put(key, 'outbox', next);
+}
+
+async function runSync() {
+  ctx.state = 'syncing';
+  renderStatus();
+  try {
+    const files = createFiles(connection);
+    const result = await syncOnce({ files, key, etag: meta.etag, sentKey: meta.sentKey, getOutbox: () => ctx.outbox });
+    if (result.acked.length > 0) await setOutbox(dropAcked(ctx.outbox, result.acked));
+    if (result.snapshot) {
+      ctx.snapshot = result.snapshot;
+      await vault.put(key, 'snapshot', result.snapshot);
+    }
+    meta = { etag: result.etag ?? meta.etag, sentKey: result.sentKey ?? meta.sentKey };
+    await vault.put(key, 'meta', meta);
+    ctx.state = 'ok';
+    ctx.error = '';
+    lastSync = Date.now();
+    // 文字を打っている途中で描き直すと、変換中の文字が消える
+    if (!isTyping()) render();
+  } catch (e) {
+    ctx.state = e instanceof OfflineError ? 'offline' : 'error';
+    ctx.error = ctx.state === 'offline' ? '' : e.message;
+  }
+  renderStatus();
+}
+
+const isTyping = () => document.activeElement?.matches('textarea, input[type=search]') ?? false;
+
+function render() {
+  const tab = ctx.snapshot || ctx.tab === 'setup' ? ctx.tab : 'setup';
+  const scrolls = new Map([...app.querySelectorAll('[data-keep-scroll]')].map((el) => [el.dataset.keepScroll, el.scrollLeft]));
+  const isMain = tab !== 'setup';
+  app.replaceChildren(...[isMain && statusButton(), ...VIEWS[tab](ctx)].flat().filter(Boolean));
+  app.querySelectorAll('[data-keep-scroll]').forEach((el) => {
+    if (scrolls.has(el.dataset.keepScroll)) el.scrollLeft = scrolls.get(el.dataset.keepScroll);
+    else el.querySelector('[aria-pressed=true]')?.scrollIntoView({ inline: 'center', block: 'nearest' });
+  });
+  tabs.hidden = !isMain;
+  tabs.querySelectorAll('button').forEach((b) => b.setAttribute('aria-current', b.dataset.tab === tab ? 'page' : 'false'));
+}
+
+function statusButton() {
+  return h('button', { type: 'button', id: 'status', class: `status is-${ctx.state}`, onclick: () => ctx.go('settings') }, statusLabel());
+}
+function statusLabel() {
+  if (ctx.state === 'syncing') return '同期中';
+  if (ctx.state === 'error') return '同期できません';
+  const age = ctx.snapshot?.sentAt ? agoLabel(ctx.snapshot.sentAt, Date.now()) : '';
+  return `${ctx.state === 'offline' ? '圏外・' : ''}更新 ${age}${ctx.outbox.length > 0 ? `・待ち${ctx.outbox.length}` : ''}`;
+}
+function renderStatus() {
+  const el = document.getElementById('status');
+  if (!el) return;
+  el.className = `status is-${ctx.state}`;
+  el.textContent = statusLabel();
+}
+
+let toastTimer = 0;
+function toast(text) {
+  document.querySelector('.toast')?.remove();
+  document.body.append(h('p', { class: 'toast', role: 'status' }, text));
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => document.querySelector('.toast')?.remove(), 2_400);
+}
+
+tabs.addEventListener('click', (e) => {
+  const tab = e.target.closest('button')?.dataset.tab;
+  if (tab) ctx.go(tab);
+});
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState !== 'visible') return;
+  if (!isTyping()) render();
+  if (Date.now() - lastSync > RESYNC_MS || ctx.outbox.length > 0) void ctx.sync();
+});
+addEventListener('online', () => void ctx.sync());
+
+async function start() {
+  key = (await vault.loadKey()) ?? null;
+  if (key) {
+    [connection, ctx.snapshot, ctx.outbox, ctx.draft, meta] = await Promise.all([
+      vault.get(key, 'connection', null), vault.get(key, 'snapshot', null), vault.get(key, 'outbox', []), vault.get(key, 'draft', EMPTY_DRAFT), vault.get(key, 'meta', meta),
+    ]);
+    // 内容が消えて印だけ残っていると「変わっていない」と返され、いつまでも表示できない
+    if (!ctx.snapshot) meta = { ...meta, etag: '' };
+  }
+  render();
+  void ctx.sync();
+}
+
+if ('serviceWorker' in navigator) {
+  const hadController = Boolean(navigator.serviceWorker.controller);
+  // 新しい版に替わったら読み直す。書きかけの文字は残してあるので消えない
+  navigator.serviceWorker.addEventListener('controllerchange', () => { if (hadController && !isTyping()) location.reload(); });
+  navigator.serviceWorker.register('./sw.js').catch(() => {});
+}
+start().catch((e) => app.replaceChildren(h('p', { class: 'alert-box' }, `開けませんでした：${e.message}`)));
